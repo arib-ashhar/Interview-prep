@@ -1,6 +1,6 @@
 # Coral triage system: end-to-end interview guide
 
-Analysis date: December 7, 2026. Based on the checked-out code, not a live production inspection.
+Analysis date: December 11, 2026. Based on the checked-out code, not a live production inspection.
 
 - Agent repository: `coral-triage-agent`, commit `76b3ac0` (December 1, 2026).
 - Knowledge repository: `coral-system-workflow-triage-skills`, commit `a14404c` (December 1, 2026).
@@ -548,7 +548,83 @@ Enforce tool/read-only and API authorization boundaries, reliably terminate proc
 
 The code bounds preflight and per-process execution, and scales workflow slots by pod count. Actual latency, queue wait, token cost, and accuracy need live measurements. Historical README examples are not current production percentiles.
 
-## 22. Code-reading order for interview preparation
+## 22. Expanded interview Q&A: evidence, reliability, and impact
+
+### Can Coral classify anything without an LLM?
+
+Yes, but only for narrow, high-confidence preflight cases. Python checks authoritative WaaS job status for recognized platform signals, a failed WaaS execution paired with an errored workflow root, or an errored root with child workflows left in a NULL lifecycle state. User-aborted runs are excluded. When a rule matches, Python builds the canonical `CORAL INFRA ISSUE` report and finalizes it without starting the triage model. An unresolved empty hierarchy after bounded retries is also handled without an LLM, but as `UNKNOWN FAILURE`, not as a guessed cause.
+
+This is not a general keyword classifier. Ordinary build, filer, mount, or source-path errors normally go to the runbook-guided agent unless independent WaaS status evidence triggers the narrow short circuit. A line such as `No space left on device` by itself does not decide the category; the agent needs the failing destination and ownership context.
+
+Source: [pre-agent WaaS detector](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/app/runner.py:1624).
+
+### What patterns does `log_digest` use, and how is it different from `log_grep`?
+
+The digest uses two tiers of error-line patterns. Its weak fallback is case-insensitive:
+
+```regex
+\b(error|exception|fail(?:ed|ure)?|fatal|exit code [^0]|aborting|no space left)\b
+```
+
+Its stronger, mostly case-sensitive pattern looks for explicit markers such as `ERROR`/`EROR`/`ERRO`, HTTP status text, `Traceback`, `AccessDenied`, `FAILED:`, compiler/linker errors, `ninja: build stopped`, `make: ***`, “no space left,” and nonzero exit-code text. It ignores shell xtrace echoes and known benign messages, and deprioritizes generic propagation wrappers. The digest returns the last strong error regions with nearby lines plus a bounded log tail. These are candidate-selection heuristics, not the issue taxonomy.
+
+`log_digest` asks, “Which lines look like the likely error?” `log_grep` asks, “Does this specific literal string occur in the available log?” Grep searches case-insensitively and returns a count and bounded matching windows; it does not apply the error patterns or decide causality. Use a digest to find likely diagnostic regions and a literal search to verify a specific path or message. An incomplete log must not be treated as proof that a string was absent.
+
+Source: [error patterns](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/agent-workspace/triage_helpers.py:3643), [digest](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/agent-workspace/triage_helpers.py:3805), [literal search](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/agent-workspace/triage_helpers.py:3930).
+
+### How would you explain log collection and follow-up?
+
+> “The service normally gets a signed log-archive URL from WaaS, downloads the step log, and extracts a bounded initial view—typically the last 80 lines and selected error lines, for up to three failed-step logs per actionable leaf. It doesn’t put every full log into the initial model context. If that view isn’t decisive, the agent can request an error-focused digest or search for a specific literal across the available log. Those results include context and have output limits. If the needed evidence is missing or the log is incomplete, we report that limitation rather than treating absence from the tail as proof.”
+
+### How do you reduce invented root causes or unrelated source attribution?
+
+> “We reduce that risk with evidence gates rather than claiming hallucinations are impossible. The runbooks require the diagnosis to be tied to observed logs and workflow context. For source attribution, the agent must inspect the revision that was actually built, not today’s repository head. Python reconciles reported workflow IDs with the real surfaced failures, and the report should say unknown when evidence is insufficient. Those checks improve identity and evidence discipline, but they don’t prove every causal conclusion is correct; that still needs evaluation and, for important cases, human review.”
+
+The existing report guards are stronger on structure and known workflow IDs than on semantic truth. Avoid claiming that output validation alone guarantees a correct root cause.
+
+### How would you measure accuracy?
+
+> “I’d evaluate the decisions that matter: correct category and owner, evidence supporting the conclusion, coverage of actionable failed steps, and whether the system abstains when evidence is insufficient. I’d build a labeled set from resolved incidents, include ambiguous and incomplete cases, review disagreements with domain experts, and keep a holdout set for changes to the model or runbooks. Before broad rollout, I’d compare triage reports against human decisions in shadow mode.”
+
+The checked-out skills repository contains 18 evaluation cases. That is useful regression coverage, not by itself a statistically strong production accuracy claim. Report a measured accuracy percentage only if you have a defined dataset, grading criteria, and actual results.
+
+### How could resolved Jira tickets improve the system?
+
+Treat Jira as a curated feedback and evaluation source—not as raw text to chunk and automatically append to every prompt. A useful case record would capture the linked workflow/run, symptom, decisive evidence, human-confirmed cause, owner, resolution, and relevant template/runbook version. Review and deduplicate cases, remove sensitive data, use them first as regression tests, and promote recurring, well-supported patterns into runbooks through a human-reviewed change. Keep holdout tickets to check that the change improved diagnosis rather than memorized examples.
+
+User-provided operational figures for interview preparation (not independently audited): across roughly two months, about 120 of 461 Jira tickets were reportedly closed directly through triage—about **26%**. During an approximately three-week on-call rotation, 22 of 49 tickets assigned to Arib were reportedly closed with triage—about **45%**. These are useful operational-effectiveness/adoption signals, not model-accuracy rates. Before quoting them, verify what “closed through triage” means in Jira and whether the on-call figures are a subset of the two-month total; do not add the two populations together.
+
+A concise answer is:
+
+> “We saw 461 tickets over about two months, with roughly 120 closed through triage. In my three-week on-call rotation, 22 of my 49 tickets were closed using triage. I treat that as evidence of operational usefulness, not proof of diagnostic accuracy. I’d link the tickets to their reports and audit whether the final human resolution agreed with the diagnosis and action.”
+
+### Would you add a confidence score?
+
+Yes—as a proposed reliability improvement, not as a claim about a current feature. A model’s self-reported “95% confident” is not automatically calibrated. Prefer an evidence-sufficiency indicator with an explanation: for example, whether the relevant logs are complete, a known diagnostic rule matched, and independent evidence supports the same cause. Calibrate thresholds against reviewed cases. Low-confidence results should trigger targeted evidence collection, human review, or `UNKNOWN FAILURE`, not a more forceful guess. Start with high/medium/low plus reasons; add numeric scores only if evaluation shows they track real correctness.
+
+### How is the right runbook selected, and can it change without a backend release?
+
+> “Routing is deterministic: the workflow template identity is matched against template paths declared in skill frontmatter, with a root-level fallback where appropriate. The model doesn’t choose randomly from every runbook. Diagnostic knowledge is stored separately and synced to the shared catalogue, so an approved runbook-only change can arrive without rebuilding the backend image. Routing or Python changes still need the relevant validation and deployment.”
+
+### Does the whole conversation get sent again on every model turn?
+
+The model needs the conversation so far—including tool results—to continue coherently. The Claude CLI keeps one logical session active through tool request, tool result, and follow-up reasoning. The provider may cache a repeated prompt prefix, and the CLI may compact a long conversation, so each turn is not necessarily billed as all-new text; however, history still uses context capacity. That is why the service bounds the initial evidence and asks for targeted excerpts. Separate platform/team/summary agents have separate sessions.
+
+### What does `--bare` mean, and what are the actual limits?
+
+`--bare` is not a “disable all tools” flag. It controls automatically loaded Claude Code configuration/customizations; configured tools and MCP servers are controlled separately. In the Coral runner, `-p` means non-interactive print mode, while `--tools ""` is what explicitly disables tools for the tool-less aggregator. Permission bypass is another separate flag.
+
+The checked-in defaults show a **$5 per-process Claude budget**, **3,600-second (60-minute) agent timeout**, and **8,000 thinking-token budget**. The 8,000 value is not a total context or output limit, and there is no verified 5-million-token output allowance or fixed five-turn limit in the runner invocation. Deployment overrides should be checked before describing these as live production values.
+
+Sources: [Claude invocation](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/app/runner.py:582), [tracked limits](/local/mnt/workspace/ashamoon/repos/git_repos/coral-triage-agent/backend/app/config.py:239).
+
+### Which story should I lead with: distribution optimization or Coral triage?
+
+For a general backend/distributed-systems or “most challenging engineering work” question, lead with **distribution payload optimization**: it has a focused bottleneck, an architectural change across service boundaries, a production regression, and a concrete corrective direction. Use **Coral triage** for questions about AI-assisted systems, operational tooling, evidence-based automation, or system design. The Jira outcomes make triage’s impact story stronger if the ticket definition and attribution are verifiable. Keep them as two separate examples, and be precise about which parts you personally owned.
+
+If the role is specifically AI/agent-platform focused, Coral triage may be the better lead. Without a role description beyond the Microsoft IC2 context, use distribution for the challenging-work behavioral story and triage as the AI/system-design example.
+
+## 23. Code-reading order for interview preparation
 
 1. [Global workflow skill](/local/mnt/workspace/ashamoon/repos/git_repos/coral-system-workflow-triage-skills/skills/triage-workflow/SKILL.md): the reasoning procedure.
 2. [Reporting/classification conventions](/local/mnt/workspace/ashamoon/repos/git_repos/coral-system-workflow-triage-skills/skills/triage-workflow/references/reporting-conventions.md): evidence rules, taxonomy, actions.
