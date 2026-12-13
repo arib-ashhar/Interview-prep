@@ -1,0 +1,119 @@
+IMplement a round robin iterator that takes iterators as inputs it should support next() and hasNext() methods.
+Iter1 = {1,2,3}
+iter2 = {4,5}
+Iter3 = {7,8,9,10}
+
+RoundRobinIterator(iter1, Iter2, Iter3)
+output: 1,4,7,2,5,8,3,9,10
+
+
+2. Given a array of n intergers find any number that exists atleast k times
+
+
+#include <cmath>
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+#include <iostream>
+#include <algorithm>
+#include <queue>
+using namespace std;
+
+/*
+
+hashMap<int, vector<int>>
+*/
+
+class RoundRobin {
+private:
+    unordered_map<int, pair<int, vector<int>>> iters;
+    queue<int> keyList;
+    //int currSize; //number of list
+public:
+    RoundRobin(vector<vector<int>>& arrList) {
+        for(int i=0;i<arrList.size();i++) {
+            addIterator(arrList[i], i);
+        }
+    }
+    // add this new arr into my hashMap
+    void addIterator(vector<int>& arr, int key) {
+        if(arr.empty()) return;
+        keyList.push(key);
+        iters[key] = make_pair(0, arr);
+    }
+    
+    //Check if their left
+    bool hasNext() {
+        return !keyList.empty();
+    }
+    
+    // print
+    int next() {
+        if(!hasNext()) return -1;
+        int key = keyList.front(); keyList.pop();
+        auto& pList = iters[key];
+        int val =  pList.second[pList.first];
+        if(pList.first == pList.second.size()-1) {
+            iters.erase(key);
+        }
+        else {
+            pList.first++;
+            keyList.push(key);
+        }
+        return val;
+    }
+};
+
+int addNumbers(int a, int b) {
+    return a+b;
+}
+
+
+/*
+n = arr.size();
+-10^5 <= arr[i] <= 10^5
+
+SC: O(n)
+TC: o(n)
+
+TC: nlogn + nlogn
+SC: O(1)
+
+// k = 4
+arr = [1,1,2,3,3,3,3]
+*/
+
+int solve(vector<int> arr, int k) {
+    if(k > arr.size()) return -1;
+    ranges::sort(arr);
+    int i = 0;
+    while(i+k-1 < arr.size()) {
+        //cout<<"tes"<<endl;
+        if(arr[i] != arr[i+k-1]) {
+            int end = upper_bound(arr.begin(), arr.end(), arr[i]) - arr.begin();
+            //cout<<arr[i]<<" "<<end<<endl;
+            i = end;
+        }
+        else
+            return arr[i];
+    }
+    return -1;
+}
+
+int main() {
+    // vector<vector<int>> testData = {
+    //     {1,2,6},
+    //     {},
+    //     {}
+    // };
+    // RoundRobin rr(testData);
+    // //cout<<rr.currSize<<endl;
+    // while(rr.hasNext()) {
+    //     cout<<rr.next()<<endl;
+    // }
+    vector<int> arr = {};
+    cout<<solve(arr, 0)<<endl;
+    
+
+    return 0;
+}
